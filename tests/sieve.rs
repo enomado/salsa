@@ -60,3 +60,27 @@ fn sieve_skips_stale_pending_evictions() {
     b.read(&db);
     db.assert_logs_len(1);
 }
+
+#[test]
+fn sieve_capacity_can_be_set_by_name() {
+    let mut db = common::LoggerDatabase::default();
+    let [a, b, c] = [0, 1, 2].map(|field| MyInput::new(&db, field));
+    a.read(&db);
+    assert_eq!(db.set_lru_capacity_by_name("MyInput::read_", 3), 1);
+    b.read(&db);
+    c.read(&db);
+    db.assert_logs_len(3);
+
+    db.trigger_eviction();
+    for input in [a, b, c] {
+        input.read(&db);
+    }
+    db.assert_logs_len(0);
+
+    assert_eq!(db.set_lru_capacity_by_name("MyInput::read_", 1), 1);
+    db.trigger_eviction();
+    for input in [a, b, c] {
+        input.read(&db);
+    }
+    db.assert_logs_len(2);
+}

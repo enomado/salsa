@@ -172,6 +172,15 @@ pub struct Sieve {
 }
 
 impl EvictionPolicy for Sieve {
+    fn try_set_capacity(&mut self, capacity: usize) -> bool {
+        HasCapacity::set_capacity(self, capacity);
+        true
+    }
+
+    fn has_tunable_capacity(&self) -> bool {
+        true
+    }
+
     fn new(capacity: usize) -> Self {
         Self {
             capacity,

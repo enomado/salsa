@@ -43,6 +43,15 @@ impl EvictionPolicy for Lru {
         }
     }
 
+    fn try_set_capacity(&mut self, capacity: usize) -> bool {
+        HasCapacity::set_capacity(self, capacity);
+        true
+    }
+
+    fn has_tunable_capacity(&self) -> bool {
+        true
+    }
+
     fn for_each_evicted(&mut self, mut cb: impl FnMut(Id)) {
         let Some(cap) = self.capacity else {
             return;

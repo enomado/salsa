@@ -506,6 +506,14 @@ where
         self.deleted_entries.clear();
     }
 
+    fn set_lru_capacity(&mut self, capacity: usize) -> bool {
+        self.eviction.try_set_capacity(capacity)
+    }
+
+    fn has_tunable_lru_capacity(&self) -> bool {
+        self.eviction.has_tunable_capacity()
+    }
+
     fn debug_name(&self) -> &'static str {
         C::DEBUG_NAME
     }

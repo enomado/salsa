@@ -26,6 +26,17 @@ pub trait EvictionPolicy: Send + Sync {
     /// Record that an item was accessed.
     fn record_use(&self, id: Id);
 
+    /// Retune capacity through an erased ingredient. Policies without a runtime
+    /// capacity keep the default and report that no change was applied.
+    fn try_set_capacity(&mut self, _capacity: usize) -> bool {
+        false
+    }
+
+    /// Whether this policy supports runtime capacity tuning.
+    fn has_tunable_capacity(&self) -> bool {
+        false
+    }
+
     /// Iterate over items that should be evicted.
     ///
     /// Called once per revision during `reset_for_new_revision`.
