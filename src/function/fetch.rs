@@ -97,7 +97,7 @@ where
     ) -> Option<&'db Memo<C>> {
         let memo = slot.get::<Memo<C>>()?;
 
-        memo.value.as_ref()?;
+        memo.value()?;
 
         let database_key_index = self.database_key_index(id);
 
@@ -153,7 +153,7 @@ where
         let opt_old_memo = slot.get::<Memo<C>>();
 
         if let Some(old_memo) = opt_old_memo
-            && old_memo.value.is_some()
+            && old_memo.has_value()
             && old_memo.header.verify_memo(
                 db.into(),
                 &claim_guard,
@@ -205,7 +205,7 @@ where
                 if let Some(memo) = last_provisional_memo {
                     let revisions = &memo.header.revisions;
                     // Don't replace a poisoned memo from this execution with a new initial value.
-                    if memo.value.is_none() {
+                    if !memo.has_value() {
                         Cancelled::PropagatedPanic.throw();
                     }
 

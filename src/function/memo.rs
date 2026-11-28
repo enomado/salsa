@@ -6,7 +6,9 @@ use std::ptr::NonNull;
 use crate::cycle::{
     CycleHeads, CycleHeadsIterator, IterationStamp, ProvisionalStatus, empty_cycle_heads,
 };
-use crate::function::{ClaimResult, Configuration, IngredientImpl, Reentrancy};
+use crate::function::{
+    ClaimResult, Configuration, EvictionPolicy, IngredientImpl, Reentrancy, ValueSlot,
+};
 use crate::key::DatabaseKeyIndex;
 use crate::revision::AtomicRevision;
 use crate::sync::atomic::Ordering;
@@ -90,8 +92,7 @@ impl<C: Configuration> IngredientImpl<C> {
     ) {
         let map = |memo: &mut Memo<C>| {
             if memo.header.can_evict_value() {
-                // Set the memo value to `None`.
-                memo.value = None;
+                memo.value.clear();
             }
         };
 
@@ -108,16 +109,35 @@ impl<C: Configuration> IngredientImpl<C> {
 /// `header` at offset zero also lets it access [`MemoHeader`] with a direct pointer cast. The C
 /// representation makes that offset stable.
 #[repr(C)]
-#[derive(Debug)]
 pub struct Memo<C: Configuration> {
     /// Configuration-independent state used to validate and manage this memo.
     ///
     /// Must be at offset zero for [`ErasedMemo::header`].
     pub(super) header: MemoHeader,
 
-    /// The result of the query, if we decide to memoize it.
-    pub(super) value: Option<C::Output<'static>>,
+    /// The result of the query, if we decide to memoize it. Inline or boxed, as
+    /// the eviction policy decides ([`ValueSlot`]).
+    pub(super) value: MemoValue<C>,
 }
+
+// By hand: `derive(Debug)` cannot bound a field typed by a generic associated
+// type of an associated type.
+impl<C: Configuration> Debug for Memo<C>
+where
+    MemoValue<C>: Debug,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Memo")
+            .field("header", &self.header)
+            .field("value", &self.value)
+            .finish()
+    }
+}
+
+/// The slot `C`'s eviction policy keeps a memo's value in.
+pub(super) type MemoValue<C> = <<C as Configuration>::Eviction as EvictionPolicy>::Slot<
+    <C as Configuration>::Output<'static>,
+>;
 
 /// A shared, type-erased handle to a [`Memo`].
 ///
@@ -333,16 +353,21 @@ impl<C: Configuration> Memo<C> {
         revisions: QueryRevisions,
     ) -> Self {
         Self {
-            value: value.map(|value| {
+            value: MemoValue::<C>::new(value.map(|value| {
                 // SAFETY: Guaranteed by `Configuration` and retained only in this memo.
                 unsafe { std::mem::transmute::<C::Output<'_>, C::Output<'static>>(value) }
-            }),
+            })),
             header: MemoHeader::new(revision_now, revisions),
         }
     }
 
+    #[inline]
+    pub(super) fn has_value(&self) -> bool {
+        self.value.get().is_some()
+    }
+
     pub(super) fn value(&self) -> Option<&C::Output<'_>> {
-        self.value.as_ref().map(|value| {
+        self.value.get().map(|value| {
             // SAFETY: Guaranteed by `Configuration`; the restored lifetime is
             // bounded by the borrow of this memo.
             unsafe { std::mem::transmute::<&C::Output<'static>, &C::Output<'_>>(value) }
@@ -353,17 +378,17 @@ impl<C: Configuration> Memo<C> {
     pub(super) fn should_serialize(&self) -> bool {
         // TODO: Serialization is a good opportunity to prune old query results based on
         // the `verified_at` revision.
-        self.value.is_some() && !self.header.may_be_provisional()
+        self.has_value() && !self.header.may_be_provisional()
     }
 
     pub(super) fn tracing_debug(&self) -> impl std::fmt::Debug + use<'_, C> {
-        self.header.tracing_debug(self.value.is_some())
+        self.header.tracing_debug(self.has_value())
     }
 }
 
 impl<C: Configuration> crate::table::memo::Memo for Memo<C> {
     fn has_value(&self) -> bool {
-        self.value.is_some()
+        Memo::has_value(self)
     }
 
     fn remove_outputs(&self, zalsa: &Zalsa, executor: DatabaseKeyIndex) {
@@ -379,12 +404,16 @@ impl<C: Configuration> crate::table::memo::Memo for Memo<C> {
             .value()
             .map_or(C::HEAP_SIZE_DECLARED.then_some(0), C::heap_size);
 
+        // "Fields" are the value's own bytes wherever they live: in the memo
+        // plus its box, if the slot boxes it. An evicted boxed memo thus reports
+        // one pointer, an inline one the value's full size.
+        let in_memo = MemoValue::<C>::in_memo_bytes();
         crate::database::MemoInfo {
             debug_name: C::DEBUG_NAME,
             output: crate::database::SlotInfo {
-                size_of_metadata: size_of - std::mem::size_of::<C::Output<'static>>(),
+                size_of_metadata: size_of - in_memo,
                 debug_name: std::any::type_name::<C::Output<'static>>(),
-                size_of_fields: std::mem::size_of::<C::Output<'static>>(),
+                size_of_fields: in_memo + self.value.out_of_line_bytes(),
                 heap_size_of_fields: heap_size,
                 memos: Vec::new(),
             },

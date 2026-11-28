@@ -9,7 +9,7 @@ use crate::Id;
 use crate::hash::FxLinkedHashSet;
 use crate::sync::Mutex;
 
-use super::{EvictionPolicy, HasCapacity};
+use super::{Boxed, EvictionPolicy, HasCapacity};
 
 /// Least Recently Used eviction policy.
 ///
@@ -29,6 +29,10 @@ impl Lru {
 }
 
 impl EvictionPolicy for Lru {
+    /// Most memos of a query with an LRU are evicted shells: box the value so
+    /// that a shell keeps a pointer, not the value's size.
+    type Slot<T: Send + Sync> = Boxed<T>;
+
     fn new(cap: usize) -> Self {
         Self {
             capacity: NonZeroUsize::new(cap),

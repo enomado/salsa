@@ -154,12 +154,12 @@ where
             // poisoned provisional result. Keep its header for output identity
             // bookkeeping, but start a fresh execution instead of propagating
             // a panic because the value is absent.
-            && (old_memo.value.is_some() || old_memo.header.may_be_provisional())
+            && (old_memo.has_value() || old_memo.header.may_be_provisional())
         {
             match old_memo.header.previous_iteration(
                 database_key_index,
                 cancellation_count,
-                old_memo.value.is_some(),
+                old_memo.has_value(),
             ) {
                 Some(previous_iteration) => {
                     if previous_iteration.reuse_as_provisional {

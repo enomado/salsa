@@ -172,6 +172,8 @@ pub struct Sieve {
 }
 
 impl EvictionPolicy for Sieve {
+    type Slot<T: Send + Sync> = super::Boxed<T>;
+
     fn try_set_capacity(&mut self, capacity: usize) -> bool {
         HasCapacity::set_capacity(self, capacity);
         true
