@@ -77,6 +77,21 @@ pub trait Database: Send + ZalsaDatabase + AsDynDatabase {
         zalsa_mut.set_lru_capacity_by_name(name, capacity)
     }
 
+    /// Make LRU eviction of every tracked function named `name` drop the
+    /// evicted memo whole, edges included, instead of leaving a value-less
+    /// shell; returns how many were switched (zero: no such query with an LRU).
+    ///
+    /// A shell lets a dependent validate the evicted memo by its edges; without
+    /// it the dependent re-executes. Worth it for a query with many memos and
+    /// few dependents. Memos with outputs, accumulated values or cycle state
+    /// are still only emptied.
+    ///
+    /// **WARNING:** triggers cancellation, like [`Self::set_lru_capacity_by_name`].
+    fn set_forget_evicted_memos_by_name(&mut self, name: &str, forget: bool) -> usize {
+        let zalsa_mut = self.zalsa_mut();
+        zalsa_mut.set_forget_evicted_memos_by_name(name, forget)
+    }
+
     /// `debug_name` of every tracked function that has a tunable LRU capacity.
     ///
     /// Lets a caller discover the tunable set instead of hardcoding query names

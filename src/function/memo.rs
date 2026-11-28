@@ -98,6 +98,32 @@ impl<C: Configuration> IngredientImpl<C> {
 
         table.map_memo(memo_ingredient_index, map)
     }
+
+    /// Evicts the existing memo for the given key by dropping it whole: value,
+    /// header and dependency edges. A memo that cannot be forgotten (see
+    /// [`MemoHeader::can_forget`]) loses only its value, as in
+    /// [`Self::evict_value_from_memo_for`].
+    ///
+    /// Afterwards the key has no memo: fetching it executes the query, and a
+    /// dependent validating it sees "changed" and re-executes (backdating keeps
+    /// the cascade from going further when the result is equal).
+    ///
+    /// # Safety
+    ///
+    /// No reference into the memo may be outstanding: the caller must hold
+    /// exclusive access to the database, as `reset_for_new_revision` does.
+    pub(super) unsafe fn forget_evicted_memo_for(
+        mut table: MemoTableWithTypesMut<'_>,
+        memo_ingredient_index: MemoIngredientIndex,
+    ) {
+        // SAFETY: the caller's contract.
+        let forgotten = unsafe {
+            table.take_memo_if::<Memo<C>>(memo_ingredient_index, |memo| memo.header.can_forget())
+        };
+        if forgotten.is_none() {
+            Self::evict_value_from_memo_for(table, memo_ingredient_index);
+        }
+    }
 }
 
 /// A memoized query result.
@@ -252,6 +278,22 @@ impl MemoHeader {
         // or those with untracked inputs
         // as their values cannot be reconstructed.
         matches!(self.origin(), QueryOriginRef::Derived(_))
+    }
+
+    /// Whether the memo can be dropped whole on eviction, edges included.
+    ///
+    /// Beyond what [`Self::can_evict_value`] asks, the memo must own nothing
+    /// that outlives a re-execution only through it: outputs (tracked structs,
+    /// specified values — re-execution diffs them against the old memo),
+    /// tracked-struct identities, accumulated values, and cycle state. A
+    /// forgettable memo is exactly a pure function of its inputs, so losing it
+    /// costs a re-execution and nothing else.
+    fn can_forget(&self) -> bool {
+        let QueryOriginRef::Derived(_) = self.origin() else {
+            return false;
+        };
+        self.revisions.owns_nothing_beyond_its_inputs()
+            && self.revisions.origin().outputs().next().is_none()
     }
 
     /// True if this may be a provisional cycle-iteration result.

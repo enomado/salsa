@@ -148,6 +148,19 @@ pub trait Ingredient: Any + fmt::Debug + Send + Sync {
         false
     }
 
+    /// Make LRU eviction drop this ingredient's evicted memos whole (`true`)
+    /// or keep them as value-less shells with their edges (`false`, the
+    /// default). Returns whether the ingredient has an LRU at all — the same
+    /// convention as [`Self::set_lru_capacity`].
+    ///
+    /// A forgotten memo costs its dependents a re-execution where a shell
+    /// would have let them validate by edges; it is worth it for a query whose
+    /// memos far outnumber their dependents.
+    fn set_forget_evicted_memos(&mut self, forget: bool) -> bool {
+        _ = forget;
+        false
+    }
+
     fn memo_table_types(&self) -> &Arc<MemoTableTypes>;
 
     /// Used to register memo types during database initialization.

@@ -480,6 +480,23 @@ impl QueryRevisions {
         self.origin_and_extra.is_derived_untracked()
     }
 
+    /// Whether these revisions hold nothing but the query's dependency edges
+    /// and stamps: no tracked-struct identities, no accumulated values (own or
+    /// inherited from inputs), no cycle heads, and final. Outputs are a separate
+    /// question — see [`QueryOriginRef::outputs`].
+    ///
+    /// Such a memo can be dropped and rebuilt by re-execution without anything
+    /// else noticing; see `MemoHeader::can_forget`.
+    pub(crate) fn owns_nothing_beyond_its_inputs(&self) -> bool {
+        #[cfg(feature = "accumulator")]
+        if self.accumulated_inputs.load().is_any() || self.accumulated().is_some() {
+            return false;
+        }
+        self.verified_final.load(Ordering::Relaxed)
+            && self.cycle_heads().is_empty()
+            && self.tracked_struct_ids().is_empty()
+    }
+
     /// Discard dependency and output edges that a never-changing query will
     /// never need again.
     ///

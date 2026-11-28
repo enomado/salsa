@@ -199,6 +199,42 @@ impl Entries<'_> {
 }
 
 impl MemoTableWithTypesMut<'_> {
+    /// Removes the memo at `memo_ingredient_index` from the table if `keep_out`
+    /// says so, returning it (to be dropped by the caller). A missing memo, or
+    /// one `keep_out` rejects, stays where it is and yields `None`.
+    ///
+    /// # Safety
+    ///
+    /// No reference into the memo may be outstanding — the same contract as
+    /// [`Self::drop`], but for one entry.
+    pub(crate) unsafe fn take_memo_if<M: Memo>(
+        &mut self,
+        memo_ingredient_index: MemoIngredientIndex,
+        keep_out: impl FnOnce(&M) -> bool,
+    ) -> Option<Box<M>> {
+        let table = MemoTableWithTypes { types: self.types, memos: self.memos };
+        let memo = table.get::<M>(memo_ingredient_index)?;
+        // SAFETY: `get` checked the type; the caller guarantees exclusive access.
+        if !keep_out(unsafe { memo.as_ref() }) {
+            return None;
+        }
+
+        let storage_ptr = self.memos.entries.storage_ptr.get_mut();
+        if let Some(inline) = InlineMemo::from_storage_ptr(*storage_ptr) {
+            debug_assert_eq!(inline.index(), memo_ingredient_index.as_usize());
+            *storage_ptr = ptr::null_mut();
+        } else {
+            // SAFETY: `get` found an occupied entry; this is its pointer array,
+            // allocated with one slot per registered type. No readers remain.
+            let entries = unsafe {
+                std::slice::from_raw_parts_mut(*storage_ptr, self.types.len())
+            };
+            *entries[memo_ingredient_index.as_usize()].atomic_memo.get_mut() = ptr::null_mut();
+        }
+        // SAFETY: The entry no longer owns this box and no reader borrows it.
+        Some(unsafe { Box::from_raw(memo.as_ptr()) })
+    }
+
     /// Drain the table in memo index order. If `f` panics, drop the remaining memos.
     ///
     /// # Safety

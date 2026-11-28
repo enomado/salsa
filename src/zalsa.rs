@@ -498,6 +498,25 @@ impl Zalsa {
         retuned
     }
 
+    /// Switch whole-memo eviction on or off for every LRU ingredient whose
+    /// `debug_name` matches; see [`Ingredient::set_forget_evicted_memos`].
+    ///
+    /// Returns how many ingredients were switched; zero means no query of that
+    /// name has an LRU — a configuration error, as for
+    /// [`Self::set_lru_capacity_by_name`].
+    ///
+    /// **NOT SEMVER STABLE**
+    #[doc(hidden)]
+    pub fn set_forget_evicted_memos_by_name(&mut self, name: &str, forget: bool) -> usize {
+        let mut switched = 0;
+        for ingredient in self.ingredients_vec.iter_mut() {
+            if ingredient.debug_name() == name && ingredient.set_forget_evicted_memos(forget) {
+                switched += 1;
+            }
+        }
+        switched
+    }
+
     /// `debug_name` of every ingredient that actually has a tunable LRU.
     ///
     /// This is the discovery half of [`Self::set_lru_capacity_by_name`]: without

@@ -253,6 +253,18 @@ pub struct IngredientImpl<C: Configuration> {
     /// Used to find memos to throw out when we have too many memoized values.
     eviction: C::Eviction,
 
+    /// Whether eviction drops the whole memo instead of only its value.
+    ///
+    /// An evicted memo normally stays as a "shell": header and dependency
+    /// edges, so that a dependent can validate it without re-executing it.
+    /// For a query whose memos vastly outnumber the memos depending on it
+    /// (type inference of every body against a few hundred MIR bodies), the
+    /// shells' edges are the memory and the validation they buy is rare;
+    /// forgetting the memo frees the edges, and a dependent that would have
+    /// walked them re-executes instead. Off by default; set at runtime by
+    /// [`crate::Database::set_forget_evicted_memos_by_name`].
+    forget_evicted: bool,
+
     /// An downcaster to `C::DbView`.
     ///
     /// # Safety
@@ -290,6 +302,7 @@ where
             index,
             memo_ingredient_indices,
             eviction: C::Eviction::new(eviction_capacity),
+            forget_evicted: false,
             deleted_entries: Default::default(),
             view_caster: OnceLock::new(),
             sync_table: SyncTable::new(index),
@@ -501,15 +514,30 @@ where
     }
 
     fn reset_for_new_revision(&mut self, table: &mut Table) {
+        let forget = self.forget_evicted;
         self.eviction.for_each_evicted(|evict| {
             let (ingredient_index, memos) = table.ingredient_and_memos_mut(evict);
-            Self::evict_value_from_memo_for(
-                memos,
-                self.memo_ingredient_indices.get(ingredient_index),
-            )
+            let memo_ingredient_index = self.memo_ingredient_indices.get(ingredient_index);
+            if forget {
+                // SAFETY: `&mut Table` comes from `&mut Zalsa` (a new revision or
+                // `evict_lru`), so no reference into this memo is outstanding.
+                unsafe { Self::forget_evicted_memo_for(memos, memo_ingredient_index) }
+            } else {
+                Self::evict_value_from_memo_for(memos, memo_ingredient_index)
+            }
         });
 
         self.deleted_entries.clear();
+    }
+
+    fn set_forget_evicted_memos(&mut self, forget: bool) -> bool {
+        // Same rule as `set_lru_capacity`: only a query with an LRU evicts, so
+        // only for one does the switch mean anything.
+        if !self.eviction.has_tunable_capacity() {
+            return false;
+        }
+        self.forget_evicted = forget;
+        true
     }
 
     fn set_lru_capacity(&mut self, capacity: usize) -> bool {
